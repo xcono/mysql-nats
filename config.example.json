@@ -1,0 +1,25 @@
+{
+  "canal": {
+    "addr": "127.0.0.1:3306",
+    "user": "bus_user",
+    "password": "bus_password",
+    "server_id": 3001,
+    "dump_path": "/usr/bin/mysqldump",
+    "dump_databases": ["your_db"],
+    "include_table_regex": ["your_db\\..*"]
+  },
+  "nats": {
+    "store_dir": "/var/lib/cdc/nats",
+    "listen_addr": "127.0.0.1:4222",
+    "stream": {
+      "name": "cdc_binlog",
+      "max_bytes": 1073741824,
+      "max_age": "24h"
+    },
+    "kv_bucket": "cdc_checkpoint",
+    "duplicates_window": "5m"
+  },
+  "app": {
+    "log_level": "info"
+  }
+}

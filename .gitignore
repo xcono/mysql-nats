@@ -1,0 +1,13 @@
+./.idea
+.idea/
+.claude/settings.local.json
+
+# runtime artifacts
+/data/
+/cdc-bus
+/smoke-subscriber
+config.json
+
+# cdc module build artifact (go build ./... produces mysql-nats binary
+# named after the module path)
+/cdc/mysql-nats
