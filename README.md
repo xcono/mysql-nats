@@ -16,7 +16,7 @@ for a single MySQL instance and tailored to fit in [one actor][actor]'s
 event source.
 
 [canal]: https://github.com/go-mysql-org/go-mysql
-[rpc]: https://www.redpanda.com/connect
+[rpc]: https://docs.redpanda.com/redpanda-connect/components/inputs/mysql_cdc/
 [actor]: https://github.com/xcono/actor
 
 ---
@@ -210,7 +210,7 @@ Copy `config.example.json` and edit for your environment:
     "user": "bus_user",
     "password": "bus_password",
     "server_id": 3001,
-    "dump_path": "/usr/bin/mysqldump",
+    "dump_path": "/usr/local/bin/mysqldump",
     "dump_databases": ["your_db"],
     "include_table_regex": ["your_db\\..*"]
   },
@@ -264,6 +264,55 @@ arrive. A non-empty `position` in KV confirms the initial dump completed.
 
 ---
 
+## Docker
+
+A multi-stage `Dockerfile` at the repo root produces an image bundling
+the Go binary, Oracle's `mysqldump` 8.4 LTS, and a `pv`-based throttle
+wrapper for the initial dump phase. Tagged releases (`v*`) are built
+and pushed to GHCR by `.github/workflows/docker.yaml`.
+
+### Pull
+
+```bash
+docker pull ghcr.io/xcono/mysql-nats:latest
+```
+
+### Run
+
+The image expects two mount points: a config file and a writable
+directory for JetStream's file storage. The config's `dump_path` must
+point at `/usr/local/bin/mysqldump` (the throttle wrapper); see
+[Rate limiting the initial dump](#rate-limiting-the-initial-dump).
+
+```bash
+docker run -d --name mysql-nats \
+  --network host \
+  -v /etc/mysql-nats/config.json:/etc/mysql-nats/config.json:ro \
+  -v /var/lib/cdc/nats:/var/lib/cdc/nats \
+  -e DUMP_RATE=5m \
+  ghcr.io/xcono/mysql-nats:latest \
+  -config /etc/mysql-nats/config.json
+```
+
+`--network host` is the simplest path when MySQL is on the same host
+or a reachable LAN. Use a user-defined Docker network or explicit
+`-p 4222:4222` if NATS needs to be reachable from outside the host —
+in that case `nats.listen_addr` must bind to `0.0.0.0:4222`, not
+`127.0.0.1`.
+
+### Build locally
+
+```bash
+docker build -t mysql-nats:dev .
+```
+
+The build fetches the MySQL APT config helper from `dev.mysql.com` and
+client packages from `repo.mysql.com`. Both must be reachable from the
+build environment — if they aren't (corporate proxy, geo-block),
+mirror them internally or override the runtime base.
+
+---
+
 ## Configuration reference
 
 All fields are required; missing any one of them produces a single
@@ -274,7 +323,7 @@ error listing every missing path at startup.
 | `canal.addr`                   | string   | MySQL `host:port`.                             |
 | `canal.user` / `canal.password`| string   |                                                |
 | `canal.server_id`              | uint32   | Unique on the MySQL instance.                  |
-| `canal.dump_path`              | string   | Path to the `mysqldump` binary.                |
+| `canal.dump_path`              | string   | Path to the `mysqldump` binary. In the Docker image, point at `/usr/local/bin/mysqldump` (the throttled wrapper around Oracle's `mysqldump` — see "Rate limiting the initial dump"). |
 | `canal.dump_databases`         | string[] | Scope of the initial dump. Required.           |
 | `canal.include_table_regex`    | string[] | Canal-side filter, regex per entry.            |
 | `nats.store_dir`               | string   | Embedded JetStream file storage root.          |
@@ -354,6 +403,35 @@ verify the publish and dedup paths.
   condition clears; dedup makes duplicate publishes on replay safe.
 - **`log_level=debug`** surfaces per-event logging useful for
   diagnosing schema mismatches, rotations, or dedup hits.
+
+### Rate limiting the initial dump
+
+The Docker image ships a small `pv`-based wrapper at
+`/usr/local/bin/mysqldump` that caps the cold-start dump's stdout
+throughput. This trades dump duration for predictable, low CPU/RAM
+on both the source MySQL server and this process — useful when the
+initial snapshot would otherwise saturate a shared MySQL.
+
+| Env var         | Default        | Notes                                                  |
+|-----------------|----------------|--------------------------------------------------------|
+| `DUMP_RATE`     | `5m`           | `pv -L` value: `5m`, `500k`, `1g`. Set `0` to disable. |
+| `MYSQLDUMP_BIN` | `/usr/bin/mysqldump` | Underlying dumper. Absolute path required (the wrapper itself is installed at `/usr/local/bin/mysqldump`, so a bare name would recurse). Override only if you bake in a different client. |
+
+Examples:
+
+```bash
+# Default (5 MB/s cap)
+docker run ... ghcr.io/xcono/mysql-nats:latest -config /etc/mysql-nats/config.json
+
+# Slower — 1 MB/s, for fragile sources
+docker run -e DUMP_RATE=1m ... ghcr.io/xcono/mysql-nats:latest ...
+
+# Disable throttling (fall back to raw mysqldump speed)
+docker run -e DUMP_RATE=0 ...
+```
+
+The wrapper only affects the cold-start dump phase. Once canal
+transitions to binlog tail, it is no longer in the path.
 
 ---
 

@@ -4,7 +4,7 @@
     "user": "bus_user",
     "password": "bus_password",
     "server_id": 3001,
-    "dump_path": "/usr/bin/mysqldump",
+    "dump_path": "/usr/local/bin/mysqldump",
     "dump_databases": ["your_db"],
     "include_table_regex": ["your_db\\..*"]
   },
